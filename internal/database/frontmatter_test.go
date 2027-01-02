@@ -306,3 +306,18 @@ func TestEnteredLinkReadsLikeItsDocument(t *testing.T) {
 		}
 	}
 }
+
+func TestReplaceBody(t *testing.T) {
+	for _, tc := range []struct{ source, body, title, want string }{
+		{"# Fix: login?\n\nFirst\n", "Second\n", "", "# Fix: login?\n\nSecond\n"},
+		{"First\n", "Second\n", "", "Second\n"},
+		{"First\n", "Second\n", "New: name", "# New: name\n\nSecond\n"},
+		{"---\nPoints: 5\n---\n\n# Old\n\nFirst\n", "# Other\n\nSecond\n", "", "---\nPoints: 5\n---\n\n# Other\n\nSecond\n"},
+		{"---\nPoints: 5\n---\n\n# Old\n\nFirst\n", "\n", "", "---\nPoints: 5\n---\n\n# Old\n"},
+		{"---\r\nPoints: 5\r\n---\r\n\r\n# Old: x\r\n\r\nFirst\r\n", "Second\r\n", "", "---\r\nPoints: 5\r\n---\r\n\r\n# Old: x\r\n\r\nSecond\r\n"},
+	} {
+		if got := ReplaceBody(tc.source, "Tasks/a.md", tc.body, tc.title); got != tc.want {
+			t.Errorf("%q with %q, title %q:\n%q\nwant\n%q", tc.source, tc.body, tc.title, got, tc.want)
+		}
+	}
+}

@@ -10,6 +10,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/pdfdoc"
 	"github.com/Ciao1019/ArcMD/internal/prefs"
+	"github.com/Ciao1019/ArcMD/internal/telemetry"
 	"github.com/Ciao1019/ArcMD/internal/whiteboard"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -279,6 +280,7 @@ func (a *App) toggleFocus() {
 		}
 		a.clearLibraryState()
 		a.focus = true
+		a.telemetryInc(telemetry.FeatWorkspaceFocusMode)
 	} else {
 		a.focus = false
 	}
@@ -664,6 +666,8 @@ func (a *App) editorOptionsFor(width float32, focus bool, d *document) editor.Op
 		CodeMaxHeight:      a.prefs.CodeMaxHeight,
 		ImageMaxHeight:     a.prefs.ImageMaxHeight,
 		EmojiSuggest:       suggestEmoji,
+		RecentEmoji:        func() []string { return a.prefs.RecentEmoji },
+		SaveRecentEmoji:    func(items []string) { a.prefs.RecentEmoji = items; a.savePrefs() },
 		Resizing:           a.splitResizing || a.qa.resizing || a.dockSliding || a.sidebarResize.dragging || a.side.resizing,
 		Width:              width,
 		Theme:              a.documentTheme(dark),
@@ -714,6 +718,7 @@ func (a *App) editorOptionsFor(width float32, focus bool, d *document) editor.Op
 		OnImageViewerClose:    a.flushPendingCardImages,
 		CopyImage:             func(url string) { a.copyImageToClipboard(d, url) },
 		SaveImageAs:           func(url string) { a.saveImageAs(d, url) },
+		ExportMermaid:         func(req editor.MermaidExport) { a.exportMermaid(d, req) },
 		OpenImageExternal:     func(url string) { a.openImageExternal(d, url) },
 		ResolveImagePath:      func(url string) string { return a.resolveImageAbsPath(d, url) },
 		ReloadImage:           func(url string) { a.reloadImage(d, url) },
@@ -758,12 +763,12 @@ func (a *App) editorOptionsFor(width float32, focus bool, d *document) editor.Op
 		SaveWhiteboardLib:     a.saveWhiteboardLibrary,
 		ImportWhiteboardLib:   a.importWhiteboardLibrary,
 		LoadPDF:               func(url string) (*pdfdoc.Document, uint64, error) { return a.loadPDFFor(d, url) },
-		OpenPDF:               func(url string, split bool) { a.openPDFFrom(d, url, split) },
+		OpenPDF:               func(url string, split bool) { a.openPDFFrom(d, d.shownURL(url), split) },
 		AttachPDF:             func() { run(a.pickPDFs) },
 		AsyncPDF:              a.win != nil,
 		LoadBook:              func(url string) (*bookdoc.Document, uint64, error) { return a.loadBookFor(d, url) },
-		OpenBook:              func(url string, split bool) { a.openBookFrom(d, url, split) },
-		OpenBookInBrowser:     func(url string) { a.openBookInBrowserFor(d, url) },
+		OpenBook:              func(url string, split bool) { a.openBookFrom(d, d.shownURL(url), split) },
+		OpenBookInBrowser:     func(url string) { a.openBookInBrowserFor(d, d.shownURL(url)) },
 		LoadBookExternalImg: func(bookURL, imgSrc string) editor.ImageResource {
 			return a.loadBookExternalImageFor(d, bookURL, imgSrc)
 		},

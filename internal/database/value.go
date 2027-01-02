@@ -133,6 +133,11 @@ type Value struct {
 	List   []string  `json:"list,omitempty"`
 	Date   DateValue `json:"date,omitempty"`
 	Error  string    `json:"error,omitempty"`
+
+	// nums are the numbers that a computed Text or List shows, like 3 in "3 天",
+	// for sorting by value. It is nil when something else is shown as well, and
+	// empty but not nil when there is nothing but errors.
+	nums []float64
 }
 
 // EmptyValue returns an unset Value.
@@ -171,6 +176,25 @@ func ListValue(xs ...string) Value {
 		return Value{}
 	}
 	return Value{Kind: ValStringList, List: clean}
+}
+
+// shownList returns a computed list of texts that show the values of from. If
+// those are all numbers, apart from errors, the list is sorted by them.
+func shownList(texts []string, from []Value) Value {
+	out := ListValue(texts...)
+	nums := make([]float64, 0, len(from))
+	for _, v := range from {
+		switch {
+		case v.Kind == ValNumber:
+			nums = append(nums, v.Number)
+		case v.nums != nil:
+			nums = append(nums, v.nums...)
+		case v.Kind != ValError:
+			return out
+		}
+	}
+	out.nums = nums
+	return out
 }
 
 // DateRangeValue returns a date Value from start and optional end strings.
@@ -435,9 +459,11 @@ func parseNumericText(raw string) (float64, bool) {
 		pct = true
 		s = strings.TrimSpace(strings.TrimSuffix(s, "%"))
 	}
-	s = strings.TrimLeft(s, "$¥€£")
-	s = strings.ReplaceAll(s, ",", "")
-	s = strings.TrimSpace(s)
+	s = strings.TrimSpace(strings.TrimLeft(s, "$¥€£"))
+	if strings.Contains(s, ",") {
+		s = withDecimalPoints([]string{s})[0]
+		s = strings.ReplaceAll(s, ",", "")
+	}
 	n, err := strconv.ParseFloat(s, 64)
 	if err != nil || math.IsNaN(n) || math.IsInf(n, 0) {
 		return 0, false
@@ -618,11 +644,13 @@ func formatWithCommas(n float64, decimals int) string {
 	return b.String()
 }
 
+// isEmptyForSort reports whether v has nothing to sort by, which puts it last in
+// both directions: it is empty, or shows nothing but errors.
 func isEmptyForSort(prop Property, v Value) bool {
 	if prop.Type == PropCheckbox {
 		return false
 	}
-	return v.IsEmpty()
+	return v.IsEmpty() || v.Kind == ValError || (v.nums != nil && len(v.nums) == 0)
 }
 
 // CompareValuesForSort compares a and b under prop's semantics. Empty values

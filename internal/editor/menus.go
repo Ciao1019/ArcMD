@@ -86,6 +86,15 @@ var insertions = []insertion{
 	{name: "饼图", kind: "mermaid-pie", search: "mermaid pie chart diagram bingtu bt", icon: iconPieChart, tint: "teal", category: "diagrams"},
 	{name: "四象限图", kind: "mermaid-quadrant", search: "mermaid quadrant quadrantchart matrix diagram sixiangxiantu sxxt", icon: iconQuadrant, tint: "teal", category: "diagrams"},
 	{name: "柱状折线图", kind: "mermaid-xychart", search: "mermaid xy xychart bar line chart diagram 柱状图 折线图 zhuzhuangtu zhexiantu zhuzhuangzhexiantu zzt zxt", icon: iconXYChart, tint: "teal", category: "diagrams"},
+	{name: "Git 分支图", kind: "mermaid-gitgraph", search: "mermaid git gitgraph branch commit merge diagram fenzhitu fzt git分支", icon: iconGitGraph, tint: "teal", category: "diagrams"},
+	{name: "思维导图", kind: "mermaid-mindmap", search: "mermaid mindmap tree brain diagram siweidaotu swdt naotu 脑图", icon: iconMapBothSides, tint: "teal", category: "diagrams"},
+	{name: "甘特图", kind: "mermaid-gantt", search: "mermaid gantt schedule roadmap chart diagram gantetu gtt 排期图", icon: iconGantt, tint: "teal", category: "diagrams"},
+	{name: "类图", kind: "mermaid-class", search: "mermaid class classdiagram uml diagram 类图 leitu lt", icon: iconClassDiagram, tint: "teal", category: "diagrams"},
+	{name: "用户旅程图", kind: "mermaid-journey", search: "mermaid journey user experience diagram 旅程图 用户旅程 yonghulvchengtu yhlct lvchengtu", icon: iconJourney, tint: "teal", category: "diagrams"},
+	{name: "C4 架构图", kind: "mermaid-c4", search: "mermaid c4 c4context c4container c4component architecture diagram 架构图 jiagoutu jgt", icon: iconC4, tint: "teal", category: "diagrams"},
+	{name: "雷达图", kind: "mermaid-radar", search: "mermaid radar radar-beta spider web chart diagram 雷达图 蛛网图 leidatu zhuwangtu ldt", icon: iconRadar, tint: "teal", category: "diagrams"},
+	{name: "看板图", kind: "mermaid-kanban", search: "mermaid kanban board task columns diagram 看板图 看板 kanbantu kb kbt", icon: iconKanban, tint: "teal", category: "diagrams"},
+	{name: "协议报文图", kind: "mermaid-packet", search: "mermaid packet packet-beta protocol bit header diagram 协议报文图 报文图 协议图 xieyibaowentu baowentu bwt", icon: iconPacket, tint: "teal", category: "diagrams"},
 	{name: "手绘白板", kind: "whiteboard", search: "whiteboard excalidraw sketch canvas draw baiban bb shouhui sh", icon: iconWhiteboard, tint: "indigo", md: "```excalidraw", category: "diagrams"},
 	{name: "关联数据库视图", kind: "db-link", search: "database linked view db guanlianshitu glst shujuku sjk", icon: iconDatabase, tint: "blue", md: "<!-- arcmd-db:view -->", category: "database"},
 	{name: "内嵌数据库", kind: "db-new", search: "database embed inline db neiqianshujuku nqsjk", icon: iconDatabase, tint: "teal", category: "database"},
@@ -137,6 +146,15 @@ var (
 			{kind: "mermaid-pie"},
 			{kind: "mermaid-quadrant"},
 			{kind: "mermaid-xychart"},
+			{kind: "mermaid-gitgraph"},
+			{kind: "mermaid-mindmap"},
+			{kind: "mermaid-gantt"},
+			{kind: "mermaid-class"},
+			{kind: "mermaid-journey"},
+			{kind: "mermaid-c4"},
+			{kind: "mermaid-radar"},
+			{kind: "mermaid-kanban"},
+			{kind: "mermaid-packet"},
 			{kind: "whiteboard"},
 		},
 		"database": {
@@ -323,12 +341,12 @@ func slidingPill(match any, fill mygostyle.Color, radius float32, anim ui.Animat
 // popover styles a floating panel : a hairline, radius 6, a
 // soft drop, and smooth position/size/enter transitions.
 func (e *Editor) popover(el ui.Element) ui.Element {
-	return el.Style(mygostyle.Background(e.page.Popover)).Style(mygostyle.BorderWidth(1), mygostyle.BorderColor(mygostyle.Palette.Border)).Style(mygostyle.Radius(6)).Style(mygostyle.Shadow(mygostyle.BoxShadow{X: 0, Y: 4, Blur: 16, Spread: 0, Color: mygostyle.Palette.Text.Alpha(.12)})).Style(popoverTransition).KeepFocus()
+	return el.Style(mygostyle.Background(e.page.Popover)).Style(mygostyle.BorderWidth(1), mygostyle.BorderColor(mygostyle.Palette.Border)).Style(mygostyle.Radius(e.page.CornerRadius(6))).Style(mygostyle.Shadow(mygostyle.BoxShadow{X: 0, Y: 4, Blur: 16, Spread: 0, Color: mygostyle.Palette.Text.Alpha(.12)})).Style(popoverTransition).KeepFocus()
 }
 
 // menuRow is a 32 tall row: an 18 icon, the label, an optional hint.
 func (e *Editor) menuRow(key string, icon *ui.SVG, iconColor mygostyle.Color, label, hint string, on bool) ui.Element {
-	row := ui.ButtonBase().Key(key).Style(mygostyle.Height(32), mygostyle.Padding(0, 8, 0, 8), mygostyle.Radius(4), mygostyle.Cursor(mygostyle.CursorPointer)).KeepFocus().Label(label)
+	row := ui.ButtonBase().Key(key).Style(mygostyle.Height(32), mygostyle.Padding(0, 8, 0, 8), mygostyle.Radius(e.page.CornerRadius(4)), mygostyle.Cursor(mygostyle.CursorPointer)).KeepFocus().Label(label)
 	row.Style(mygostyle.Hover(mygostyle.Background(e.page.Hover)))
 	if on {
 		row.Style(mygostyle.Background(e.page.Hover))
@@ -364,7 +382,7 @@ type glassRowOpts struct {
 // 15px Lucide icon, 13px label, optional shortcut/chevron or trailing check,
 // accent capsule highlight on hover/active submenu, and red danger capsule.
 func (e *Editor) glassMenuRow(key string, icon *ui.SVG, iconTint mygostyle.Color, label, hint string, opts glassRowOpts, pal glassMenuPalette) ui.Element {
-	row := ui.ButtonBase().Key(key).Style(mygostyle.Height(32), mygostyle.Padding(0, 10), mygostyle.Radius(contextRowRadius), mygostyle.Cursor(mygostyle.CursorPointer)).KeepFocus().Label(label)
+	row := ui.ButtonBase().Key(key).Style(mygostyle.Height(32), mygostyle.Padding(0, 10), mygostyle.Radius(e.page.CornerRadius(contextRowRadius)), mygostyle.Cursor(mygostyle.CursorPointer)).KeepFocus().Label(label)
 	hover := hoverSignal(row)
 	row.Children(func() {
 		ui.DynamicOn(hover.Get, func(in bool) {
@@ -410,7 +428,7 @@ func (e *Editor) glassMenuRow(key string, icon *ui.SVG, iconTint mygostyle.Color
 // gridCell is a 30×28 icon button of the block menus' grids,
 // matching bodyContextMenu's quick-format strip geometry and capsule states.
 func (e *Editor) gridCell(key string, it insertion, selected, active, pointerAccent bool, pal glassMenuPalette) ui.Element {
-	cell := ui.ButtonBase().Key(key).Style(mygostyle.Width(30), mygostyle.Height(28)).Style(mygostyle.Radius(contextRowRadius), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Cursor(mygostyle.CursorPointer)).Label(it.label()).Tooltip(it.tooltip()).KeepFocus()
+	cell := ui.ButtonBase().Key(key).Style(mygostyle.Width(30), mygostyle.Height(28)).Style(mygostyle.Radius(e.page.CornerRadius(contextRowRadius)), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Cursor(mygostyle.CursorPointer)).Label(it.label()).Tooltip(it.tooltip()).KeepFocus()
 	hover := hoverSignal(cell)
 	cell.Children(func() {
 		ui.DynamicOn(hover.Get, func(in bool) {
@@ -555,7 +573,7 @@ func findSlashSubmenu(entries []slashEntry, id string) (*slashSubmenu, int) {
 // 2×6 quick strip. The highlight pill is painted behind the strip by
 // paintGlassMenuPill.
 func (e *Editor) slashQuickButton(key string, it insertion, selected bool, pal glassMenuPalette) ui.Element {
-	btn := ui.ButtonBase().Key(key).Style(mygostyle.Width(34), mygostyle.Height(28)).Style(mygostyle.Radius(contextRowRadius), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Cursor(mygostyle.CursorPointer)).Label(it.label()).Tooltip(it.tooltip()).KeepFocus()
+	btn := ui.ButtonBase().Key(key).Style(mygostyle.Width(34), mygostyle.Height(28)).Style(mygostyle.Radius(e.page.CornerRadius(contextRowRadius)), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Cursor(mygostyle.CursorPointer)).Label(it.label()).Tooltip(it.tooltip()).KeepFocus()
 	ic := pal.icon
 	if selected {
 		ic = pal.onHighlight
@@ -570,7 +588,7 @@ func (e *Editor) slashQuickButton(key string, it insertion, selected bool, pal g
 // Lucide icon, 13px label, optional muted shortcut hint or submenu chevron.
 // Highlight fills are painted behind the row by paintGlassMenuPill.
 func (e *Editor) slashMenuRow(key string, icon *ui.SVG, iconTint mygostyle.Color, label, hint, tip string, selected, dimmed, submenu bool, pal glassMenuPalette) ui.Element {
-	row := ui.ButtonBase().Key(key).Style(mygostyle.Height(contextRowHeight), mygostyle.Padding(0, 10), mygostyle.Radius(contextRowRadius), mygostyle.Cursor(mygostyle.CursorPointer)).KeepFocus().Label(label)
+	row := ui.ButtonBase().Key(key).Style(mygostyle.Height(contextRowHeight), mygostyle.Padding(0, 10), mygostyle.Radius(e.page.CornerRadius(contextRowRadius)), mygostyle.Cursor(mygostyle.CursorPointer)).KeepFocus().Label(label)
 	if tip != "" {
 		row.Tooltip(tip)
 	}
@@ -649,7 +667,7 @@ func (e *Editor) slashMenu(surface ui.Element) {
 			var pal glassMenuPalette
 			panel, pal := e.glassPopover(menu, func(pt *ui.Painter, r ui.Rect) {
 				tgt := mainFrame.resolveTarget(r, subHasHi, pal.highlight, pal.dangerFill, pal.parentHover)
-				paintGlassMenuPill(pt, r, contextMenuRadius, mainPill, tgt)
+				paintGlassMenuPill(pt, r, e.page.CornerRadius(contextMenuRadius), mainPill, tgt)
 			})
 
 			pointMain := func(index int) {
@@ -810,7 +828,7 @@ func (e *Editor) slashMenu(surface ui.Element) {
 				subPill := &e.slashSubPill
 				subPanel, _ := e.glassPopover(subMenu, func(pt *ui.Painter, r ui.Rect) {
 					tgt := subFrame.resolveTarget(r, false, pal.highlight, pal.dangerFill, pal.parentHover)
-					paintGlassMenuPill(pt, r, contextMenuRadius, subPill, tgt)
+					paintGlassMenuPill(pt, r, e.page.CornerRadius(contextMenuRadius), subPill, tgt)
 				})
 				subPanel.Children(func() {
 					ui.ScrollView().Key("slash-sub-scroll").Style(mygostyle.MaxHeight(sideMaxH - 2)).Children(func() {
@@ -1075,10 +1093,10 @@ func (e *Editor) blockMenu(surface ui.Element) {
 	}
 	b := e.blockByID(e.menuID)
 	var handle *blockHandle
-	for i := range e.handles {
-		if e.handles[i].id == e.menuID {
-			handle = &e.handles[i]
-		}
+	if hi, ok := e.handleIDs[e.menuID]; ok {
+		handle = e.indexedHandle(hi)
+	} else if ci, ok := e.childHandleIDs[e.menuID]; ok {
+		handle = e.indexedChildHandle(ci)
 	}
 	if b == nil || handle == nil {
 		e.menuOpen = false
@@ -1094,9 +1112,13 @@ func (e *Editor) blockMenu(surface ui.Element) {
 	act := func(run func()) func() { return func() { run(); done() } }
 
 	windowW, windowH := c.Size().Peek().Width, c.Size().Peek().Height
+	visualOwner := handle.id
+	if handle.ownerID != "" {
+		visualOwner = handle.ownerID
+	}
 	anchor := ui.Rect{
 		X: bounds.X + handle.rect.X,
-		Y: bounds.Y + handle.rect.Y + e.ownerVisualDY(handle.id),
+		Y: bounds.Y + handle.rect.Y + e.ownerVisualDY(visualOwner),
 		W: handle.rect.W,
 		H: handle.rect.H,
 	}
@@ -1149,7 +1171,7 @@ func (e *Editor) blockMenu(surface ui.Element) {
 							hover(e.glassMenuRow("bm-table-header-col", iconTableHeaderCol, mygostyle.Color{}, i18n.T("标题列"), "", glassRowOpts{checked: document.TableHasHeaderCol(b)}, pal), "").OnClick(func() {
 								act(func() { e.Engine.SetTableHeaderCol(id, !b.HeaderCol) })()
 							})
-							hover(e.glassMenuRow("bm-table-style", tableStyleIcon(b.TableStyle), mygostyle.Color{}, i18n.T("表格样式"), "›", glassRowOpts{subOpen: e.menuSub == "tablestyle"}, pal), "tablestyle")
+							hover(e.glassMenuRow("bm-table-style", tableStyleIcon(e.effectiveTableStyle(b.TableStyle)), mygostyle.Color{}, i18n.T("表格样式"), "›", glassRowOpts{subOpen: e.menuSub == "tablestyle"}, pal), "tablestyle")
 							if document.TableHasCustomSize(b) {
 								hover(e.glassMenuRow("bm-table-auto-widths", iconRotateCcw, mygostyle.Color{}, tableResetSizeLabel(b), "", glassRowOpts{}, pal), "").OnClick(func() {
 									act(func() { e.Engine.ResetTableSize(id) })()
@@ -1283,7 +1305,8 @@ func (e *Editor) blockMenu(surface ui.Element) {
 										alignItems = append(alignItems, struct{ key, label, value string }{"al-j", i18n.T("两端对齐"), "justify"})
 									}
 									for _, a := range alignItems {
-										on := !pairedCard && (b.Align == a.value || a.value == "left" && b.Align == "")
+										eff := e.effectiveBlockAlign(b, false)
+										on := !pairedCard && (eff == a.value || a.value == "left" && eff == "")
 										icon := map[string]*ui.SVG{"left": iconAlignLeft, "center": iconAlignCenter, "right": iconAlignRight, "justify": iconAlignJustify}[a.value]
 										e.glassMenuRow(a.key, icon, mygostyle.Color{}, a.label, "", glassRowOpts{checked: on}, pal).OnClick(func() {
 											if isCompactCard {
@@ -1310,11 +1333,11 @@ func (e *Editor) blockMenu(surface ui.Element) {
 									act(func() { e.Engine.SetBlockBackground(id, name) })()
 								})
 							case "tablestyle":
-								curStyle := document.NormalizeTableStyle(b.TableStyle)
+								curStyle := e.effectiveTableStyle(b.TableStyle)
 								for _, item := range tableStyleItems() {
 									stVal := item.value
 									e.glassMenuRow("bm-ts-"+stVal, item.icon, mygostyle.Color{}, item.label, "", glassRowOpts{checked: curStyle == stVal}, pal).OnClick(func() {
-										act(func() { e.Engine.SetTableStyle(id, stVal) })()
+										act(func() { e.setTableStyleFromMenu(id, stVal) })()
 									})
 								}
 							case "listnum":
@@ -1357,9 +1380,13 @@ func (e *Editor) blockMenu(surface ui.Element) {
 // copyBlockContent puts block id on the clipboard with ArcMD's structured
 // fragment without changing the user's selection.
 func (e *Editor) copyBlockContent(id string) {
+	b := e.blockByID(id)
+	if b == nil {
+		return
+	}
 	start, end := -1, -1
 	for _, leaf := range e.Doc.Leaves() {
-		if leaf.Block.ID == id || leaf.Owner == id {
+		if leaf.Block.ID == id || leaf.Owner == id || blockContainsID(b, leaf.Block.ID) {
 			if start < 0 {
 				start = leaf.Start
 			}
@@ -1463,7 +1490,7 @@ func (e *Editor) selectionBar(surface ui.Element) {
 				shown := ui.NewSignal(was)
 				parts := ui.MenuBase(shown)
 				b := parts.Trigger
-				b.Key(key).Style(mygostyle.Width(44), mygostyle.Height(24)).Style(mygostyle.Radius(4), mygostyle.Cursor(mygostyle.CursorPointer)).Label(tip).Tooltip(tip).KeepFocus()
+				b.Key(key).Style(mygostyle.Width(44), mygostyle.Height(24)).Style(mygostyle.Radius(e.page.CornerRadius(4)), mygostyle.Cursor(mygostyle.CursorPointer)).Label(tip).Tooltip(tip).KeepFocus()
 				b.Style(mygostyle.Hover(mygostyle.Background(e.page.Hover)))
 				if was {
 					b.Style(mygostyle.Background(e.page.Hover))
@@ -1498,7 +1525,8 @@ func (e *Editor) selectionBar(surface ui.Element) {
 				}
 			})
 			sep()
-			align := map[string]*ui.SVG{"center": iconAlignCenter, "right": iconAlignRight, "justify": iconAlignJustify}[leaf.Block.Align]
+			effAlign := e.effectiveLeafAlign(leaf.Block)
+			align := map[string]*ui.SVG{"center": iconAlignCenter, "right": iconAlignRight, "justify": iconAlignJustify}[effAlign]
 			if align == nil {
 				align = iconAlignLeft
 			}
@@ -1512,7 +1540,7 @@ func (e *Editor) selectionBar(surface ui.Element) {
 					alignOpts = append(alignOpts, struct{ name, value string }{i18n.T("两端对齐"), "justify"})
 				}
 				for _, a := range alignOpts {
-					GlassChoiceItem(m, a.name, leaf.Block.Align == a.value || a.value == "left" && leaf.Block.Align == "").OnClick(func() {
+					GlassChoiceItem(m, a.name, effAlign == a.value || a.value == "left" && effAlign == "").OnClick(func() {
 						e.Engine.Align(a.value)
 						e.Focus()
 					})
@@ -1611,7 +1639,7 @@ func ColorName(name string, highlight bool) string {
 func markButton(pg Page, key string, icon *ui.SVG, tip string, on bool) ui.Element {
 	label := strings.SplitN(tip, " ", 2)[0]
 	label = strings.SplitN(label, "\n", 2)[0]
-	b := ui.ButtonBase().Key(key).Style(mygostyle.Width(24), mygostyle.Height(24)).Style(mygostyle.Radius(4), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Cursor(mygostyle.CursorPointer)).Label(label).Tooltip(tip).KeepFocus()
+	b := ui.ButtonBase().Key(key).Style(mygostyle.Width(24), mygostyle.Height(24)).Style(mygostyle.Radius(pg.CornerRadius(4)), mygostyle.Align(mygostyle.Center), mygostyle.Justify(mygostyle.Center), mygostyle.Cursor(mygostyle.CursorPointer)).Label(label).Tooltip(tip).KeepFocus()
 	color := pg.CodeText
 	switch {
 	case on:

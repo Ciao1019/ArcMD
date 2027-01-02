@@ -48,9 +48,8 @@ type tableCellSelection struct {
 }
 
 type tableRowDrag struct {
-	id      string
-	from    int
-	to      int
+	id string
+	lineDrag
 	startY  float32
 	y       float32
 	holding bool
@@ -58,13 +57,77 @@ type tableRowDrag struct {
 }
 
 type tableColDrag struct {
-	id      string
-	from    int
-	to      int
+	id string
+	lineDrag
 	startX  float32
 	x       float32
 	holding bool
 	active  bool
+}
+
+// lineDrag is the rows or columns from…fromLast on their way to the place of
+// to…toLast. They are several where merged cells tie them together.
+type lineDrag struct{ from, fromLast, to, toLast int }
+
+// moves reports whether line i is one of the dragged ones.
+func (l lineDrag) moves(i int) bool { return i >= l.from && i <= l.fromLast }
+
+// fits reports whether edges, the borders between the lines, has all of them.
+func (l lineDrag) fits(edges []float32) bool {
+	return min(l.from, l.to) >= 0 && max(l.fromLast, l.toLast) < len(edges)-1
+}
+
+// size is the height of the dragged rows, or the width of the columns.
+func (l lineDrag) size(edges []float32) float32 { return edges[l.fromLast+1] - edges[l.from] }
+
+// shift is how far line i makes room.
+func (l lineDrag) shift(edges []float32, i int) float32 {
+	switch {
+	case !l.fits(edges):
+		return 0
+	case i > l.fromLast && i <= l.toLast:
+		return -l.size(edges)
+	case i >= l.to && i < l.from:
+		return l.size(edges)
+	}
+	return 0
+}
+
+// landing is where the dragged lines will begin.
+func (l lineDrag) landing(edges []float32) float32 {
+	if l.to > l.fromLast {
+		return edges[l.toLast+1] - l.size(edges)
+	}
+	return edges[l.to]
+}
+
+// lift returns the drag that begins at line i.
+func lift(groups [][2]int, i int) lineDrag {
+	for _, g := range groups {
+		if i >= g[0] && i <= g[1] {
+			return lineDrag{from: g[0], fromLast: g[1], to: g[0], toLast: g[1]}
+		}
+	}
+	return lineDrag{from: i, fromLast: i, to: i, toLast: i}
+}
+
+// aim turns the drag to the group whose place is nearest to where the lines are
+// held, by from their own place. Lines held over their new place cover it.
+func (l *lineDrag) aim(groups [][2]int, edges []float32, by float32) {
+	if !l.fits(edges) {
+		return
+	}
+	held, nearest := edges[l.from]+by, float32(-1)
+	for _, g := range groups {
+		aimed := *l
+		aimed.to, aimed.toLast = g[0], g[1]
+		if !aimed.fits(edges) {
+			return
+		}
+		if away := abs32(aimed.landing(edges) - held); nearest < 0 || away < nearest {
+			nearest, l.to, l.toLast = away, g[0], g[1]
+		}
+	}
 }
 
 // columnBar and rowBar are the bar segments of column or row i.
@@ -260,30 +323,21 @@ func (e *Editor) tableDragShift(tableID string, rowIdx int) float32 {
 	if !e.tableDrag.active || e.tableDrag.id != tableID || e.tableDrag.from == e.tableDrag.to {
 		return 0
 	}
-	d, ok := e.tableDecoration(tableID)
-	if !ok || e.tableDrag.from < 0 || e.tableDrag.from >= len(d.rows)-1 {
-		return 0
-	}
-	dragH := d.rows[e.tableDrag.from+1] - d.rows[e.tableDrag.from]
-	if e.tableDrag.from < e.tableDrag.to && rowIdx > e.tableDrag.from && rowIdx <= e.tableDrag.to {
-		return -dragH
-	}
-	if e.tableDrag.to < e.tableDrag.from && rowIdx >= e.tableDrag.to && rowIdx < e.tableDrag.from {
-		return dragH
-	}
-	return 0
+	d, _ := e.tableDecoration(tableID)
+	return e.tableDrag.shift(d.rows, rowIdx)
 }
 
-func (e *Editor) tableDragLandingY(d decoration) float32 {
-	from, to := e.tableDrag.from, e.tableDrag.to
-	if from < 0 || from >= len(d.rows)-1 || to < 0 || to >= len(d.rows)-1 {
-		return d.rect.Y
+// tableDragReach is how far the dragged rows make others move. Rows that far
+// outside the viewport can come into view, so they are painted too.
+func (e *Editor) tableDragReach() float32 {
+	if !e.tableDrag.active {
+		return 0
 	}
-	dragH := d.rows[from+1] - d.rows[from]
-	if to <= from {
-		return d.rows[to]
+	d, _ := e.tableDecoration(e.tableDrag.id)
+	if !e.tableDrag.fits(d.rows) {
+		return 0
 	}
-	return d.rows[to+1] - dragH
+	return e.tableDrag.size(d.rows)
 }
 
 // tableColDragShift returns the target horizontal displacement for colIdx while
@@ -292,30 +346,8 @@ func (e *Editor) tableColDragShift(tableID string, colIdx int) float32 {
 	if !e.tableColDrag.active || e.tableColDrag.id != tableID || e.tableColDrag.from == e.tableColDrag.to {
 		return 0
 	}
-	d, ok := e.tableDecoration(tableID)
-	if !ok || e.tableColDrag.from < 0 || e.tableColDrag.from >= len(d.cols)-1 {
-		return 0
-	}
-	dragW := d.cols[e.tableColDrag.from+1] - d.cols[e.tableColDrag.from]
-	if e.tableColDrag.from < e.tableColDrag.to && colIdx > e.tableColDrag.from && colIdx <= e.tableColDrag.to {
-		return -dragW
-	}
-	if e.tableColDrag.to < e.tableColDrag.from && colIdx >= e.tableColDrag.to && colIdx < e.tableColDrag.from {
-		return dragW
-	}
-	return 0
-}
-
-func (e *Editor) tableColDragLandingX(d decoration) float32 {
-	from, to := e.tableColDrag.from, e.tableColDrag.to
-	if from < 0 || from >= len(d.cols)-1 || to < 0 || to >= len(d.cols)-1 {
-		return d.rect.X
-	}
-	dragW := d.cols[from+1] - d.cols[from]
-	if to <= from {
-		return d.cols[to]
-	}
-	return d.cols[to+1] - dragW
+	d, _ := e.tableDecoration(tableID)
+	return e.tableColDrag.shift(d.cols, colIdx)
 }
 
 // computeTableColResize computes updated pixel column widths and total width
@@ -495,15 +527,7 @@ func (e *Editor) tableDragPointer(ev canvasinput.Event) bool {
 			}
 			if e.tableColDrag.active {
 				if d, ok := e.tableDecoration(e.tableColDrag.id); ok && len(d.cols) >= 3 {
-					n := len(d.cols) - 1
-					target := n - 1
-					for i := 0; i < n; i++ {
-						if ev.X < d.cols[i+1] {
-							target = i
-							break
-						}
-					}
-					e.tableColDrag.to = target
+					e.tableColDrag.aim(e.Engine.TableGroups(d.id, true), d.cols, ev.X-e.tableColDrag.startX)
 				}
 			}
 			return true
@@ -513,15 +537,10 @@ func (e *Editor) tableDragPointer(ev canvasinput.Event) bool {
 			if drag.active && drag.from != drag.to {
 				if d, ok := e.tableDecoration(drag.id); ok && e.motion.tableCols != nil {
 					if tb := e.blockByID(drag.id); tb != nil && len(tb.Children) > 0 && len(tb.Children[0].Children)+1 == len(d.cols) {
-						dragW := d.cols[drag.from+1] - d.cols[drag.from]
 						for i, cell := range tb.Children[0].Children {
-							shift := float32(0)
-							if i == drag.from {
+							shift := drag.shift(d.cols, i)
+							if drag.moves(i) {
 								shift = drag.x - drag.startX
-							} else if drag.from < drag.to && i > drag.from && i <= drag.to {
-								shift = -dragW
-							} else if drag.to < drag.from && i >= drag.to && i < drag.from {
-								shift = dragW
 							}
 							if s, ok := e.motion.tableCols[cell.ID]; ok {
 								s.laidX += shift
@@ -550,15 +569,7 @@ func (e *Editor) tableDragPointer(ev canvasinput.Event) bool {
 		}
 		if e.tableDrag.active {
 			if d, ok := e.tableDecoration(e.tableDrag.id); ok && len(d.rows) >= 3 {
-				n := len(d.rows) - 1
-				target := n - 1
-				for i := 0; i < n; i++ {
-					if ev.Y < d.rows[i+1] {
-						target = i
-						break
-					}
-				}
-				e.tableDrag.to = target
+				e.tableDrag.aim(e.Engine.TableGroups(d.id, false), d.rows, ev.Y-e.tableDrag.startY)
 			}
 		}
 		return true
@@ -569,13 +580,9 @@ func (e *Editor) tableDragPointer(ev canvasinput.Event) bool {
 			if d, ok := e.tableDecoration(drag.id); ok && e.motion.tableRows != nil {
 				if tb := e.blockByID(drag.id); tb != nil && len(tb.Children)+1 == len(d.rows) {
 					for i, tr := range tb.Children {
-						shift := float32(0)
-						if i == drag.from {
+						shift := drag.shift(d.rows, i)
+						if drag.moves(i) {
 							shift = drag.y - drag.startY
-						} else if drag.from < drag.to && i > drag.from && i <= drag.to {
-							shift = -(d.rows[drag.from+1] - d.rows[drag.from])
-						} else if drag.to < drag.from && i >= drag.to && i < drag.from {
-							shift = d.rows[drag.from+1] - d.rows[drag.from]
 						}
 						if s, ok := e.motion.tableRows[tr.ID]; ok {
 							s.laidY += shift
@@ -796,7 +803,8 @@ func (e *Editor) paintTables(p *ui.Painter, bounds ui.Rect) {
 
 // The pinned copy shares the original table's selection and handle painting.
 func (e *Editor) paintTableOverlay(p *ui.Painter, bounds ui.Rect, only string) {
-	pg := e.page
+	// The iterator captures pg on every scroll frame, even without a table.
+	pg := &e.page
 	for i := range e.visibleDecorations(24) {
 		d := *e.indexedDecoration(i)
 		if only != "" && d.id != only {
@@ -823,7 +831,7 @@ func (e *Editor) paintTableOverlay(p *ui.Painter, bounds ui.Rect, only string) {
 			if e.tableDanger {
 				fill = pg.DangerCell
 			}
-			p.Clip(offset(d.rect), tableCornerRadius(d.tableStyle), func() {
+			p.Clip(offset(d.rect), tableCornerRadius(d.tableStyle, e.page), func() {
 				for _, idx := range sel.indices() {
 					var r ui.Rect
 					if sel.rows && idx < len(d.rows)-1 {
@@ -839,7 +847,7 @@ func (e *Editor) paintTableOverlay(p *ui.Painter, bounds ui.Rect, only string) {
 		}
 		if id, r, ok := e.cellRange(); ok && id == d.id {
 			cells := ui.Rect{X: d.cols[r.Col0], Y: d.rows[r.Row0], W: d.cols[r.Col1+1] - d.cols[r.Col0], H: d.rows[r.Row1+1] - d.rows[r.Row0]}
-			p.Clip(offset(d.rect), tableCornerRadius(d.tableStyle), func() {
+			p.Clip(offset(d.rect), tableCornerRadius(d.tableStyle, e.page), func() {
 				if !e.tableCellSel.focusOnly {
 					p.Fill(offset(cells), pg.CellSelected, 0)
 				}
@@ -855,26 +863,26 @@ func (e *Editor) paintTableOverlay(p *ui.Painter, bounds ui.Rect, only string) {
 		for i := 0; i < len(d.cols)-1; i++ {
 			cb := columnBar(d, i)
 			cx := e.tableColVisualDX(d.id, i)
-			if e.tableColDrag.active && e.tableColDrag.id == d.id && e.tableColDrag.from == i {
+			if e.tableColDrag.active && e.tableColDrag.id == d.id && e.tableColDrag.moves(i) {
 				cx += e.tableColDrag.x - e.tableColDrag.startX
 			}
 			vis := offset(cb)
 			vis.X += cx
-			e.paintBar(p, vis, cb, selected(false, i) || e.tableColDrag.active && e.tableColDrag.id == d.id && e.tableColDrag.from == i, e.tableHint.matches(d.id, false, i))
+			e.paintBar(p, vis, cb, selected(false, i) || e.tableColDrag.active && e.tableColDrag.id == d.id && e.tableColDrag.moves(i), e.tableHint.matches(d.id, false, i))
 		}
 		for i := 0; i < len(d.rows)-1; i++ {
 			rb := rowBar(d, i)
 			ry := e.tableRowVisualDY(d.id, i)
-			if e.tableDrag.active && e.tableDrag.id == d.id && e.tableDrag.from == i {
+			if e.tableDrag.active && e.tableDrag.id == d.id && e.tableDrag.moves(i) {
 				ry += e.tableDrag.y - e.tableDrag.startY
 			}
 			vis := offset(rb)
 			vis.Y += ry
-			e.paintBar(p, vis, rb, selected(true, i) || e.tableDrag.active && e.tableDrag.id == d.id && e.tableDrag.from == i, e.tableHint.matches(d.id, true, i))
+			e.paintBar(p, vis, rb, selected(true, i) || e.tableDrag.active && e.tableDrag.id == d.id && e.tableDrag.moves(i), e.tableHint.matches(d.id, true, i))
 		}
-		if e.tableColDrag.active && e.tableColDrag.id == d.id && e.tableColDrag.from < len(d.cols)-1 {
-			dragW := d.cols[e.tableColDrag.from+1] - d.cols[e.tableColDrag.from]
-			slot := offset(ui.Rect{X: e.tableColDragLandingX(d), Y: d.rect.Y, W: dragW, H: d.rect.H})
+		if e.tableColDrag.active && e.tableColDrag.id == d.id && e.tableColDrag.fits(d.cols) {
+			dragW := e.tableColDrag.size(d.cols)
+			slot := offset(ui.Rect{X: e.tableColDrag.landing(d.cols), Y: d.rect.Y, W: dragW, H: d.rect.H})
 			p.Fill(slot, pg.Marker.Alpha(0.08), 4)
 			p.StrokeDashed(slot, pg.Marker.Alpha(0.65), 4, 1.25)
 
@@ -884,9 +892,9 @@ func (e *Editor) paintTableOverlay(p *ui.Painter, bounds ui.Rect, only string) {
 			p.Fill(lifted, pg.Popover.Alpha(0.88), 6)
 			p.Border(lifted, pg.Marker.Alpha(0.75), 1.5, 6)
 		}
-		if e.tableDrag.active && e.tableDrag.id == d.id && e.tableDrag.from < len(d.rows)-1 {
-			dragH := d.rows[e.tableDrag.from+1] - d.rows[e.tableDrag.from]
-			slot := offset(ui.Rect{X: d.rect.X, Y: e.tableDragLandingY(d), W: d.rect.W, H: dragH})
+		if e.tableDrag.active && e.tableDrag.id == d.id && e.tableDrag.fits(d.rows) {
+			dragH := e.tableDrag.size(d.rows)
+			slot := offset(ui.Rect{X: d.rect.X, Y: e.tableDrag.landing(d.rows), W: d.rect.W, H: dragH})
 			p.Fill(slot, pg.Marker.Alpha(0.08), 4)
 			p.StrokeDashed(slot, pg.Marker.Alpha(0.65), 4, 1.25)
 
@@ -1047,7 +1055,7 @@ func (e *Editor) tableControl(d decoration, x, y float32, mods ui.Modifiers) boo
 		if in(columnBar(d, i)) {
 			e.pressTableLine(d.id, false, i, mods)
 			if mods&(ui.Cmd|ui.Shift) == 0 && len(d.cols)-1 >= 2 {
-				e.tableColDrag = tableColDrag{id: d.id, from: i, to: i, startX: x, x: x, holding: true}
+				e.tableColDrag = tableColDrag{id: d.id, lineDrag: lift(e.Engine.TableGroups(d.id, true), i), startX: x, x: x, holding: true}
 			}
 			return true
 		}
@@ -1056,7 +1064,7 @@ func (e *Editor) tableControl(d decoration, x, y float32, mods ui.Modifiers) boo
 		if in(rowBar(d, i)) {
 			e.pressTableLine(d.id, true, i, mods)
 			if mods&(ui.Cmd|ui.Shift) == 0 && len(d.rows)-1 >= 2 {
-				e.tableDrag = tableRowDrag{id: d.id, from: i, to: i, startY: y, y: y, holding: true}
+				e.tableDrag = tableRowDrag{id: d.id, lineDrag: lift(e.Engine.TableGroups(d.id, false), i), startY: y, y: y, holding: true}
 			}
 			return true
 		}
@@ -1759,7 +1767,7 @@ func (e *Editor) tableToolbarState() tableToolbarKey {
 			canSort:         !sel.rows && e.Doc.CanSortTable(sel.id),
 			hasHeader:       document.TableHasHeader(table),
 			hasHeaderCol:    document.TableHasHeaderCol(table),
-			tableStyle:      document.NormalizeTableStyle(table.TableStyle),
+			tableStyle:      e.effectiveTableStyle(table.TableStyle),
 			hasCustomWidths: document.TableHasCustomSize(table),
 			hasCustomRowH:   tableHasCustomRowHeight(table),
 			style:           e.Engine.CellsStyle(sel.id, lines),
@@ -2242,12 +2250,12 @@ type tableStyleColors struct {
 	stripe          style.Color
 }
 
-func tableCornerRadius(ts string) float32 {
+func tableCornerRadius(ts string, pg Page) float32 {
 	switch document.NormalizeTableStyle(ts) {
 	case document.TableStyleHorizontal, document.TableStyleThreeLine:
 		return 0
 	default:
-		return 8
+		return pg.CornerRadius(8)
 	}
 }
 
@@ -2359,18 +2367,18 @@ func (e *Editor) paintTableOuterFrame(p *ui.Painter, r ui.Rect, d decoration, t 
 		p.Line(r.X, r.Y+1, r.X+r.W, r.Y+1, 2, pal.threeStrong)
 		p.Line(r.X, r.Y+r.H-1, r.X+r.W, r.Y+r.H-1, 2, pal.threeStrong)
 	default:
-		p.Border(r, pal.line, 1, 8)
+		p.Border(r, pal.line, 1, e.page.CornerRadius(8))
 	}
 }
 
 func (e *Editor) tableStyleButton(surface ui.Element, prefix, tableID, cur string) {
 	c := ui.Current()
-	cur = document.NormalizeTableStyle(cur)
+	cur = e.effectiveTableStyle(cur)
 	was := e.tableStyleOpen
 	shown := ui.NewSignal(was)
 	parts := ui.MenuBase(shown)
 	b := parts.Trigger
-	b.Key(prefix+":style").Style(style.Width(34), style.Height(24), style.Radius(4), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer), style.Hover(style.Background(e.page.Hover))).Label(i18n.T("表格样式")).Tooltip(i18n.T("表格样式")).KeepFocus()
+	b.Key(prefix+":style").Style(style.Width(34), style.Height(24), style.Radius(e.page.CornerRadius(4)), style.Align(style.Center), style.Justify(style.Center), style.Cursor(style.CursorPointer), style.Hover(style.Background(e.page.Hover))).Label(i18n.T("表格样式")).Tooltip(i18n.T("表格样式")).KeepFocus()
 	if was {
 		b.Style(style.Background(e.page.Hover))
 	}
@@ -2378,7 +2386,7 @@ func (e *Editor) tableStyleButton(surface ui.Element, prefix, tableID, cur strin
 	GlassPopupPage(parts, opts, func() Page { return e.page }, nil, nil, func(m *PopupMenu) {
 		for _, item := range tableStyleItems() {
 			GlassCheckMenuItem(m, item.icon, item.label, cur == item.value).OnClick(func() {
-				e.Engine.SetTableStyle(tableID, item.value)
+				e.setTableStyleFromMenu(tableID, item.value)
 				e.sync()
 				e.Focus()
 			})

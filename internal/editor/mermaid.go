@@ -36,6 +36,15 @@ const (
 	defaultMermaidPie       = "pie showData\n    title 时间分配\n    \"核心开发\" : 45\n    \"方案设计\" : 25\n    \"测试验证\" : 20\n    \"沟通评审\" : 10"
 	defaultMermaidQuadrant  = "quadrantChart\n    title 需求优先级矩阵\n    x-axis 实现成本低 --> 实现成本高\n    y-axis 影响小 --> 影响大\n    quadrant-1 重点规划\n    quadrant-2 优先推进\n    quadrant-3 按需安排\n    quadrant-4 暂缓处理\n    性能优化: [0.25, 0.82]\n    图表扩展: [0.35, 0.72]\n    架构升级: [0.78, 0.85]\n    边角样式: [0.22, 0.28]"
 	defaultMermaidXYChart   = "xychart-beta\n    title \"上半年增长趋势\"\n    x-axis [1月, 2月, 3月, 4月, 5月, 6月]\n    y-axis \"数量\" 0 --> 120\n    bar \"新增\" [42, 58, 65, 84, 96, 112]\n    line \"活跃\" [35, 48, 62, 74, 88, 106]"
+	defaultMermaidGitGraph  = "gitGraph\n    commit id: \"init\" tag: \"v1.0\"\n    branch develop\n    checkout develop\n    commit id: \"feat-api\"\n    commit id: \"feat-ui\" type: HIGHLIGHT\n    checkout main\n    merge develop tag: \"v1.1\""
+	defaultMermaidMindmap   = "mindmap\n  root((核心主题))\n    目标规划\n      短期里程碑\n      长期愿景\n    方案设计\n      架构拆分\n      交互细节\n    研发落地\n      核心实现\n      测试验收\n    复盘总结\n      指标追踪\n      后续迭代"
+	defaultMermaidGantt     = "gantt\n    title 项目迭代排期\n    dateFormat YYYY-MM-DD\n    excludes weekends\n    section 方案设计\n    需求评审与原型 :done, des1, 2026-04-01, 2d\n    技术方案确认   :done, des2, after des1, 1d\n    section 核心开发\n    主体功能实现   :active, dev1, after des2, 3d\n    关键路径联调   :crit, dev2, after dev1, 2d\n    section 测试发布\n    回归测试       :qa1, after dev2, 2d\n    正式发布       :milestone, m1, after qa1, 0d"
+	defaultMermaidClass     = "classDiagram\n    class Renderer {\n        <<interface>>\n        +Layout(src) Diagram\n    }\n    class Document {\n        +string ID\n        +[]Block Blocks\n        +Save() error\n    }\n    class Block {\n        +string Kind\n        +string Text\n    }\n    Document *-- \"1..*\" Block : contains\n    Document ..> Renderer : renders"
+	defaultMermaidJourney   = "journey\n    title 用户体验旅程\n    section 启动\n      打开应用: 5: 用户\n      新建空间: 4: 用户, 系统\n    section 写作\n      插入图表: 5: 用户\n      导出分享: 4: 用户, 协作者"
+	defaultMermaidC4        = "C4Container\n    title 系统容器架构\n    Person(user, \"用户\", \"使用桌面端管理知识库\")\n    System_Boundary(app, \"应用核心\") {\n        Container(ui, \"编辑器\", \"Go / MyGo\", \"富文本排版与图表渲染\")\n        ContainerDb(store, \"本地存储\", \"Markdown\", \"文档与索引数据\")\n    }\n    System_Ext(git, \"Git 仓库\", \"跨设备同步\")\n    Rel(user, ui, \"编辑文档\", \"桌面窗口\")\n    Rel(ui, store, \"读写文件\", \"本地磁盘\")\n    Rel(ui, git, \"同步变更\", \"HTTPS\")"
+	defaultMermaidRadar     = "radar-beta\n    title 方案能力评估\n    axis perf[\"渲染性能\"], mem[\"内存控制\"], offline[\"离线体验\"], privacy[\"数据隐私\"], ext[\"插件扩展\"]\n    curve native[\"原生方案\"]{95, 92, 98, 96, 80}\n    curve web[\"Web 方案\"]{72, 65, 50, 58, 88}\n    max 100\n    min 0\n    ticks 5\n    graticule polygon"
+	defaultMermaidKanban    = "---\ntitle: 迭代任务看板\n---\nkanban\n  todo[待规划]\n    k1[整理需求与设计规范]@{ ticket: \"TASK-101\", assigned: \"林川\", priority: \"High\" }\n  doing[进行中]\n    k2[完成核心模块实现]@{ ticket: \"TASK-102\", assigned: \"周研\", priority: \"Very High\" }\n  done[已完成]\n    k3[建立基础测试与构建流程]@{ ticket: \"TASK-100\", assigned: \"陈默\", priority: \"Low\" }"
+	defaultMermaidPacket    = "---\ntitle: \"TCP 首部报文结构\"\n---\npacket-beta\n0-15: \"Source Port\"\n16-31: \"Destination Port\"\n32-63: \"Sequence Number\"\n64-95: \"Acknowledgment Number\"\n96-99: \"Offset\"\n100-103: \"Res\"\n104: \"C\"\n105: \"E\"\n106: \"U\"\n107: \"A\"\n108: \"P\"\n109: \"R\"\n110: \"S\"\n111: \"F\"\n112-127: \"Window Size\""
 )
 
 type mermaidShape struct {
@@ -128,6 +137,33 @@ func (e *Editor) InsertMermaidQuadrant() { e.insertMermaidBlock(defaultMermaidQu
 // InsertMermaidXYChart inserts a starter Mermaid XY chart at the caret.
 func (e *Editor) InsertMermaidXYChart() { e.insertMermaidBlock(defaultMermaidXYChart) }
 
+// InsertMermaidGitGraph inserts a starter Mermaid Git branch graph at the caret.
+func (e *Editor) InsertMermaidGitGraph() { e.insertMermaidBlock(defaultMermaidGitGraph) }
+
+// InsertMermaidMindmap inserts a starter Mermaid mindmap at the caret.
+func (e *Editor) InsertMermaidMindmap() { e.insertMermaidBlock(defaultMermaidMindmap) }
+
+// InsertMermaidGantt inserts a starter Mermaid Gantt chart at the caret.
+func (e *Editor) InsertMermaidGantt() { e.insertMermaidBlock(defaultMermaidGantt) }
+
+// InsertMermaidClass inserts a starter Mermaid class diagram at the caret.
+func (e *Editor) InsertMermaidClass() { e.insertMermaidBlock(defaultMermaidClass) }
+
+// InsertMermaidJourney inserts a starter Mermaid user journey diagram at the caret.
+func (e *Editor) InsertMermaidJourney() { e.insertMermaidBlock(defaultMermaidJourney) }
+
+// InsertMermaidC4 inserts a starter Mermaid C4 architecture diagram at the caret.
+func (e *Editor) InsertMermaidC4() { e.insertMermaidBlock(defaultMermaidC4) }
+
+// InsertMermaidRadar inserts a starter Mermaid radar chart at the caret.
+func (e *Editor) InsertMermaidRadar() { e.insertMermaidBlock(defaultMermaidRadar) }
+
+// InsertMermaidKanban inserts a starter Mermaid kanban board at the caret.
+func (e *Editor) InsertMermaidKanban() { e.insertMermaidBlock(defaultMermaidKanban) }
+
+// InsertMermaidPacket inserts a starter Mermaid packet diagram at the caret.
+func (e *Editor) InsertMermaidPacket() { e.insertMermaidBlock(defaultMermaidPacket) }
+
 func (e *Editor) insertMermaidBlock(src string) {
 	if e.ReadOnly {
 		return
@@ -200,11 +236,12 @@ func (e *Editor) hasActiveMatchIn(leaf document.Leaf) bool {
 // Mermaid code block. At rest (hidden=true) only the centered diagram is shown.
 func (e *Editor) mermaidRow(r *row, textH, gap float32) (total float32, wellOff float32) {
 	b := r.leaf.Block
-	src := strings.TrimSpace(b.Text())
+	rawSrc := b.Text()
+	hasSrc := strings.TrimSpace(rawSrc) != ""
 	r.mermaidScale = 1
-	r.mermaidHidden = e.mermaidEditing != b.ID && src != "" && !e.hasActiveMatchIn(r.leaf)
+	r.mermaidHidden = e.mermaidEditing != b.ID && hasSrc && !e.hasActiveMatchIn(r.leaf)
 	if e.printing {
-		r.mermaidHidden = src != ""
+		r.mermaidHidden = hasSrc
 	}
 	r.mermaidTop = mermaidMargin
 	r.mermaidErr = ""
@@ -212,8 +249,8 @@ func (e *Editor) mermaidRow(r *row, textH, gap float32) (total float32, wellOff 
 	r.mermaid = nil
 
 	previewH := float32(36)
-	if src != "" {
-		shape := e.diagram(b.ID, src)
+	if hasSrc {
+		shape := e.diagram(b.ID, rawSrc)
 		if shape.err != nil {
 			if errors.Is(shape.err, mermaid.ErrUnsupportedDiagram) {
 				detail := strings.TrimPrefix(shape.err.Error(), mermaid.ErrUnsupportedDiagram.Error()+" ")
@@ -304,44 +341,89 @@ func mermaidLanguageButton(d decoration) ui.Rect {
 
 func mermaidCopyButton(d decoration) ui.Rect {
 	if d.mermaidHidden {
-		return ui.Rect{X: d.rect.X + d.rect.W - 70, Y: d.rect.Y + 6, W: 64, H: 22}
+		return ui.Rect{X: d.rect.X + d.rect.W - 100, Y: d.rect.Y + 6, W: 64, H: 22}
 	}
 	return ui.Rect{X: d.rect.X + d.rect.W - 82, Y: d.rect.Y + d.mermaidWellOff + 6, W: 64, H: 22}
 }
 
 func mermaidEditButton(d decoration) ui.Rect {
-	if !d.mermaidHidden {
+	if !d.mermaidHidden || d.rect.W < 180 {
 		return ui.Rect{}
 	}
-	return ui.Rect{X: d.rect.X + d.rect.W - 138, Y: d.rect.Y + 6, W: 62, H: 22}
+	return ui.Rect{X: d.rect.X + d.rect.W - 168, Y: d.rect.Y + 6, W: 62, H: 22}
 }
 
 func mermaidZoomButton(d decoration, readOnly bool) ui.Rect {
-	if !d.mermaidHidden {
+	if !d.mermaidHidden || d.rect.W < 180 || (!readOnly && d.rect.W < 250) {
 		return ui.Rect{}
 	}
-	x := d.rect.X + d.rect.W - 206
+	x := d.rect.X + d.rect.W - 236
 	if readOnly {
-		x = d.rect.X + d.rect.W - 138
+		x = d.rect.X + d.rect.W - 168
 	}
 	return ui.Rect{X: x, Y: d.rect.Y + 6, W: 62, H: 22}
 }
 
-func (e *Editor) openMermaidPreview(id string) bool {
-	b := e.blockByID(id)
-	if b == nil || !isMermaidBlock(b) {
+type mermaidButton uint8
+
+const (
+	mermaidNoButton mermaidButton = iota
+	mermaidLanguage
+	mermaidExport
+	mermaidZoom
+	mermaidEdit
+	mermaidCopy
+)
+
+// The same hit test drives the cursor and presses. Zoom moves into the edit
+// slot in read-only mode, and narrow cards omit controls that do not fit.
+func (e *Editor) mermaidButtonAt(d decoration, in func(ui.Rect) bool) mermaidButton {
+	if d.id == "" || e.printing {
+		return mermaidNoButton
+	}
+	if !e.ReadOnly && !d.mermaidHidden && in(mermaidLanguageButton(d)) {
+		return mermaidLanguage
+	}
+	if !e.hovered(d.rect, 0) {
+		return mermaidNoButton
+	}
+	if e.canExportMermaid(d) && in(mermaidExportButton(d)) {
+		return mermaidExport
+	}
+	if r := mermaidZoomButton(d, e.ReadOnly); r.W > 0 && in(r) {
+		return mermaidZoom
+	}
+	if r := mermaidEditButton(d); !e.ReadOnly && r.W > 0 && in(r) {
+		return mermaidEdit
+	}
+	if d.rect.W >= 180 && in(mermaidCopyButton(d)) {
+		return mermaidCopy
+	}
+	return mermaidNoButton
+}
+
+func (e *Editor) pressMermaidButton(d decoration, in func(ui.Rect) bool) bool {
+	switch e.mermaidButtonAt(d, in) {
+	case mermaidLanguage:
+		e.toggleLangPicker(d.id, mermaidLanguageButton(d))
+	case mermaidExport:
+		e.mermaidMenu = d.id
+		e.invalidate()
+	case mermaidZoom:
+		return e.openMermaidPreview(d.id)
+	case mermaidEdit:
+		return e.focusBlockStart(d.id)
+	case mermaidCopy:
+		e.copyBlock(d.id)
+	default:
 		return false
 	}
-	src := strings.TrimSpace(b.Text())
-	if src == "" {
-		return false
-	}
-	shape := e.diagram(id, src)
-	if shape.err != nil {
-		return false
-	}
+	return true
+}
+
+func mermaidTitle(kind string) string {
 	title := i18n.T("流程图")
-	switch shape.diag.Kind {
+	switch kind {
 	case "sequence":
 		title = i18n.T("时序图")
 	case "state":
@@ -358,7 +440,42 @@ func (e *Editor) openMermaidPreview(id string) bool {
 		title = i18n.T("四象限图")
 	case "xychart":
 		title = i18n.T("柱状折线图")
+	case "gitgraph":
+		title = i18n.T("Git 分支图")
+	case "mindmap":
+		title = i18n.T("思维导图")
+	case "gantt":
+		title = i18n.T("甘特图")
+	case "class":
+		title = i18n.T("类图")
+	case "journey":
+		title = i18n.T("用户旅程图")
+	case "c4":
+		title = i18n.T("C4 架构图")
+	case "radar":
+		title = i18n.T("雷达图")
+	case "kanban":
+		title = i18n.T("看板图")
+	case "packet":
+		title = i18n.T("协议报文图")
 	}
+	return title
+}
+
+func (e *Editor) openMermaidPreview(id string) bool {
+	b := e.blockByID(id)
+	if b == nil || !isMermaidBlock(b) {
+		return false
+	}
+	rawSrc := b.Text()
+	if strings.TrimSpace(rawSrc) == "" {
+		return false
+	}
+	shape := e.diagram(id, rawSrc)
+	if shape.err != nil {
+		return false
+	}
+	title := mermaidTitle(shape.diag.Kind)
 	e.mermaidViewer = mermaidViewer{
 		open:       true,
 		needsAlign: true,
@@ -392,20 +509,22 @@ func (e *Editor) paintMermaidDecoration(p *ui.Painter, bounds ui.Rect, d decorat
 	y := bounds.Y + d.rect.Y + ddy
 	cardH := max(60, d.rect.H-2*mermaidMargin)
 	card := ui.Rect{X: x, Y: y + mermaidMargin, W: d.rect.W, H: cardH}
-	p.Shadow(card, 12, 0, 4, 16, 0, e.page.MathShadow)
-	p.Fill(card, e.page.Popover, 12)
+	mRad := e.page.CornerRadius(12)
+	p.Shadow(card, mRad, 0, 4, 16, 0, e.page.MathShadow)
+	p.Fill(card, e.page.Popover, mRad)
 	border := e.page.MathBorder
 	if idx, ok := e.rowIDs[d.id]; ok && e.indexedRow(idx).mermaidError != nil {
 		border = t.Danger.Alpha(0.5)
 	}
-	p.Border(card, border, 1, 12)
+	p.Border(card, border, 1, mRad)
 
 	wellY := y + d.mermaidWellOff
 	wellH := (card.Y + card.H - 10) - wellY
 	if d.rect.W > 24 && wellH > 12 {
 		well := ui.Rect{X: x + 10, Y: wellY, W: d.rect.W - 20, H: wellH}
-		p.Fill(well, e.page.CodeFill, 8)
-		p.Border(well, e.page.CodeBorder, 1, 8)
+		wRad := e.page.CornerRadius(8)
+		p.Fill(well, e.page.CodeFill, wRad)
+		p.Border(well, e.page.CodeBorder, 1, wRad)
 
 		lb := mermaidLanguageButton(d)
 		lb.X += bounds.X + ddx
@@ -437,12 +556,20 @@ func (e *Editor) paintMermaidHover(p *ui.Painter, bounds ui.Rect, d decoration, 
 	if copied {
 		p.RepaintAfter(1500*time.Millisecond - p.Now().Sub(e.copiedAt))
 	}
-	hoveredCard := e.hovered(d.rect, 0)
+	hoveredCard := e.hovered(d.rect, 0) || e.mermaidMenu == d.id
 	if !copied && !hoveredCard {
 		return
 	}
 
-	if d.mermaidHidden && hoveredCard && d.rect.W >= 220 {
+	if hoveredCard && e.canExportMermaid(d) {
+		at := mermaidExportButton(d)
+		r := offset(at)
+		if e.hovered(at, 0) || e.mermaidMenu == d.id {
+			p.Fill(r, e.page.Hover, 4)
+		}
+		p.Icon(iconDownload, ui.Rect{X: r.X + 5, Y: r.Y + 4, W: 14, H: 14}, e.page.Caption)
+	}
+	if d.mermaidHidden && hoveredCard {
 		zrDoc := mermaidZoomButton(d, e.ReadOnly)
 		if zrDoc.W > 0 {
 			zr := offset(zrDoc)
@@ -981,11 +1108,15 @@ func (e *Editor) mermaidPreview() {
 		return
 	}
 
-	w, h := c.Size().Get().Width, c.Size().Get().Height
-	w, h = max(220, w-48), max(180, h-48)
-	vw, vh := max(48, w-24), max(48, h-66)
+	size := c.Size()
+	w := func() float32 { return max(220, size.Get().Width-48) }
+	h := func() float32 { return max(180, size.Get().Height-48) }
+	// The canvas is what the header and the padding leave of the panel. What
+	// uses its size reads it each time, as the window may resize meanwhile.
+	canvasSize := func() (float32, float32) { return max(48, w()-24), max(48, h()-66) }
 	if v.needsAlign {
 		v.needsAlign = false
+		vw, vh := canvasSize()
 		s := v.scaleFor(vw, vh)
 		if v.diag.H*s+32 > vh {
 			// Start at the top of tall diagrams so participants read first.
@@ -1017,6 +1148,7 @@ func (e *Editor) mermaidPreview() {
 					fitLabel = i18n.T("原始大小")
 				}
 				ui.Button(fitLabel).Key("mermaid-fit").OnClick(func() {
+					vw, vh := canvasSize()
 					if v.fitAll && v.zoom == 0 {
 						v.fitAll = false
 						v.zoom = 1
@@ -1034,14 +1166,16 @@ func (e *Editor) mermaidPreview() {
 				})
 			})
 			ui.Button("−").Label(i18n.T("缩小图表")).OnClick(func() {
+				vw, vh := canvasSize()
 				v.zoomAt(v.scaleFor(vw, vh)/1.2, vw/2, vh/2, vw, vh)
 				notify()
 			})
 			ui.Text(func() string {
 				updates.Get()
-				return fmt.Sprintf("%.0f%%", v.scaleFor(vw, vh)*100)
+				return fmt.Sprintf("%.0f%%", v.scaleFor(canvasSize())*100)
 			}).Style(style.FontSize(12), style.Width(44), style.TextAlign(style.Center))
 			ui.Button("+").Label(i18n.T("放大图表")).OnClick(func() {
+				vw, vh := canvasSize()
 				v.zoomAt(v.scaleFor(vw, vh)*1.2, vw/2, vh/2, vw, vh)
 				notify()
 			})
@@ -1049,15 +1183,18 @@ func (e *Editor) mermaidPreview() {
 				open.Set(false)
 			})
 		})
-		e.mermaidPreviewCanvas(vw, vh, updates.Get, notify)
+		e.mermaidPreviewCanvas(canvasSize, updates.Get, notify)
 	})
 
 }
 
-func (e *Editor) mermaidPreviewCanvas(w, h float32, watch func() uint64, notify func()) {
+func (e *Editor) mermaidPreviewCanvas(size func() (w, h float32), watch func() uint64, notify func()) {
 	c := ui.Current()
 	v := &e.mermaidViewer
-	canvas := ui.Box().Key("mermaid-preview-canvas").Style(style.Width(w), style.Height(h)).Style(style.Overflow(style.Clip), style.Cursor(style.CursorGrab)).Focusable().
+	canvas := ui.Box().Key("mermaid-preview-canvas").Style(style.Dynamic(func() style.Attr {
+		w, h := size()
+		return style.Of(style.Width(w), style.Height(h))
+	})).Style(style.Overflow(style.Clip), style.Cursor(style.CursorGrab)).Focusable().
 		Role(ui.RoleImage).Label(i18n.T("图表预览画布：滚轮缩放，拖动平移"))
 	canvas.Style(style.Pressed(style.Cursor(style.CursorGrabbing)))
 	ui.Effect(func() {
@@ -1067,6 +1204,7 @@ func (e *Editor) mermaidPreviewCanvas(w, h float32, watch func() uint64, notify 
 		canvas.Repaint()
 	})
 	dragBy(canvas, func(dx, dy float32) {
+		w, h := size()
 		v.pan.X += dx
 		v.pan.Y += dy
 		v.clampPan(w, h)
@@ -1075,7 +1213,7 @@ func (e *Editor) mermaidPreviewCanvas(w, h float32, watch func() uint64, notify 
 	}, nil)
 
 	handleCanvasInput := canvasinput.Handler(func(ev canvasinput.Event) bool {
-
+		w, h := size()
 		switch ev.Kind {
 		case canvasinput.Zoom:
 			v.zoomAt(v.scaleFor(w, h)*ev.Scale, ev.X, ev.Y, w, h)
@@ -1136,6 +1274,7 @@ func (e *Editor) mermaidPreviewCanvas(w, h float32, watch func() uint64, notify 
 		})
 	}
 	canvas.Draw(func(p *ui.Painter, r ui.Rect) {
+		w, h := size()
 		v.clampPan(w, h)
 		targetScale := v.scaleFor(w, h)
 		targetPan := v.pan

@@ -361,6 +361,8 @@ func (a *App) qaBody(spaceID, name string, s *qaSession) {
 					}, func(timeline) { a.qaSteps(spaceID, r.turn) })
 				case qaApprovalRow:
 					ui.DynamicOn(func() uint64 { a.watchModel(); return r.turn.actionVer }, func(uint64) { a.qaApproval(r.turn) })
+				case qaQuestionPromptRow:
+					ui.DynamicOn(func() uint64 { a.watchModel(); return r.turn.actionVer }, func(uint64) { a.qaQuestionPrompt(r.turn) })
 				case qaAnswerRow:
 					type content struct {
 						raw      string
@@ -579,7 +581,11 @@ func (a *App) qaBody(spaceID, name string, s *qaSession) {
 		x, y float32
 		open bool
 	}) {
-		modelView(a, a.prefs.AssistantReadingSize, func() { a.qaCitationPreview(s) })
+		type look struct {
+			size  float32
+			shade shade
+		}
+		modelView(a, func() look { return look{a.prefs.AssistantReadingSize(), a.shade} }, func() { a.qaCitationPreview(s) })
 	})
 
 	ui.Box().Style(style.Height(1), style.Background(separatorTone))
@@ -632,8 +638,6 @@ func (a *App) qaBody(spaceID, name string, s *qaSession) {
 			ui.Box().Key("qa-send-wrap").Style(style.Padding(0, 0, 2, 0), style.NoShrink(true)).Children(func() {
 				ui.DynamicOn(func() sendState {
 					a.watchModel()
-					// Disable before pointer down: taking focus can discard the
-					// marked text before the button's click handler runs.
 					return sendState{s.running(), in.Composing() || strings.TrimSpace(a.qa.input) == "", a.qaSendButtonLabel(a.qa.input)}
 				}, func(state sendState) {
 					if state.busy {
@@ -793,6 +797,9 @@ func (a *App) qaRoundButton(key string, icon *ui.SVG, label string, disabled boo
 	b := ui.Box().Key(key).Style(style.Width(32), style.Height(32)).Style(style.Radius(16), style.Align(style.Center), style.Justify(style.Center)).Focusable().Role(ui.RoleButton).Label(label).Tooltip(label).Disabled(disabled)
 	ink := white
 	if disabled {
+		// A press on a disabled button can still blur the composer,
+		// which would commit the IME's unfinished candidate as plain text.
+		b.KeepFocus()
 		ink = style.Palette.Text.Alpha(0.3)
 		b.Style(style.Background(style.Palette.Text.Alpha(0.08)))
 	} else {

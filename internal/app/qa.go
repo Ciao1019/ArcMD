@@ -26,6 +26,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/pdfdoc"
 	"github.com/Ciao1019/ArcMD/internal/prefs"
 	"github.com/Ciao1019/ArcMD/internal/spacefs"
+	"github.com/Ciao1019/ArcMD/internal/telemetry"
 	"github.com/Ciao1019/ArcMD/internal/vault"
 	"github.com/Ciao1019/ArcMD/internal/whiteboard"
 	"github.com/egoist/mygo/ui"
@@ -124,6 +125,10 @@ type qaState struct {
 	// AI Assistant panel so sibling single-key shortcuts (such as Space Desk's
 	// N/C) unmount while typing in the assistant.
 	inputFocused *ui.Signal[int]
+
+	// acp holds local Agent Client Protocol runtime state behind a pointer so
+	// qaState stays copyable.
+	acp *qaACPState
 }
 
 func (a *App) qaInputFocusSignal() *ui.Signal[int] {
@@ -223,6 +228,8 @@ type qaTurn struct {
 	view            qaTurnView
 	stream          qaStream
 	pendingApproval *qaPendingApproval
+	pendingQuestion *qaPendingQuestion
+	usesACP         bool
 	actions         []*qaActionCard
 	actionVer       uint64
 }
@@ -295,6 +302,9 @@ func (a *App) qaSettings() agent.Settings {
 func (a *App) qaReady() error {
 	if a.prefs == nil {
 		return errors.New(i18n.T("无法读取设置"))
+	}
+	if a.isACPBackend() {
+		return a.qaACPReady()
 	}
 	settings := a.qaSettings()
 	switch err := settings.Check(); {
@@ -722,7 +732,6 @@ func (a *App) ask(spaceID, question string) {
 		turn.running, turn.err = false, errors.New(i18n.T("空间已不存在"))
 		return
 	}
-	settings := a.qaSettings()
 	if s.id == "" {
 		s.id = agent.NewSessionID()
 	}
@@ -740,10 +749,21 @@ func (a *App) ask(spaceID, question string) {
 	if strings.TrimSpace(s.title) == "" {
 		s.title = agent.CleanSummaryText(question, 40)
 	}
-	settings.Session = s.id
-	var provider agent.Provider = settings.Provider()
-	if a.qa.provider != nil {
-		provider = a.qa.provider(settings)
+	turn.usesACP = a.isACPBackend() && a.qa.provider == nil
+	a.recordCrashOp(telemetry.OpAskAI)
+	if turn.usesACP {
+		a.telemetryInc(telemetry.FeatAIAgent)
+	} else {
+		a.telemetryInc(telemetry.FeatAIAsk)
+	}
+	var provider agent.Provider
+	if !turn.usesACP {
+		settings := a.qaSettings()
+		settings.Session = s.id
+		provider = settings.Provider()
+		if a.qa.provider != nil {
+			provider = a.qa.provider(settings)
+		}
 	}
 	open := ""
 	activeTitle := ""
@@ -772,6 +792,10 @@ func (a *App) ask(spaceID, question string) {
 	post := deliver
 	deliver = func(update func()) { post(func() { update(); a.modelChanged() }) }
 	bridge := a.newQAActionBridge(s, spaceID, fs, turn, deliver, async)
+	var runACP qaACPRun
+	if turn.usesACP {
+		runACP = a.prepareACPQuestion(ctx, bridge, history, mode)
+	}
 	run := func() {
 		overview, _ := fs.Overview(6000)
 		var tools []agent.Tool
@@ -780,19 +804,25 @@ func (a *App) ask(spaceID, question string) {
 		} else {
 			tools = agent.AssistantTools(fs, bridge, bridge.approve, bridge.observe)
 		}
+		sysPrompt := agent.AssistantPrompt(agent.AssistantContext{
+			Space:       name,
+			Overview:    overview,
+			Open:        open,
+			ActiveTitle: activeTitle,
+			Selection:   selection,
+			Mode:        mode,
+			Now:         now,
+		})
+		if runACP != nil {
+			added, err := runACP(sysPrompt, tools)
+			deliver(func() { a.finishQA(s, turn, added, err) })
+			return
+		}
 		ag := &agent.Agent{
 			Provider: provider,
-			System: agent.AssistantPrompt(agent.AssistantContext{
-				Space:       name,
-				Overview:    overview,
-				Open:        open,
-				ActiveTitle: activeTitle,
-				Selection:   selection,
-				Mode:        mode,
-				Now:         now,
-			}),
-			Tools:   tools,
-			Retries: 2,
+			System:   sysPrompt,
+			Tools:    tools,
+			Retries:  2,
 		}
 		added, err := ag.Run(ctx, history, func(e agent.Event) { deliver(func() { turn.apply(e) }) })
 		deliver(func() { a.finishQA(s, turn, added, err) })
@@ -862,6 +892,7 @@ func (a *App) finishQA(s *qaSession, t *qaTurn, added []agent.Message, err error
 	if t.pendingApproval != nil && !t.pendingApproval.resolved {
 		a.resolveQAApproval(t, false)
 	}
+	a.cancelQAQuestion(t)
 	s.history = append(s.history, added...)
 	if n := len(s.history); n == 0 || s.history[n-1].Role != agent.Assistant || len(s.history[n-1].Calls) > 0 {
 		note := "[The answer was stopped by the user.]"
@@ -916,6 +947,7 @@ func (a *App) stopQA() {
 		if t.pendingApproval != nil && !t.pendingApproval.resolved {
 			a.resolveQAApproval(t, false)
 		}
+		a.cancelQAQuestion(t)
 		t.stream.sync(t.answer, a.now)
 	}
 }

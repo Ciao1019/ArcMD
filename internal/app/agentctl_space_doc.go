@@ -11,7 +11,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Ciao1019/ArcMD/internal/comments"
 	"github.com/Ciao1019/ArcMD/internal/database"
 	model "github.com/Ciao1019/ArcMD/internal/document"
 	"github.com/Ciao1019/ArcMD/internal/editor"
@@ -818,6 +817,35 @@ func (d *document) refusesControl() error {
 	return fmt.Errorf("%s: %s", d.rel, i18n.T("请先保存文档并解决文件冲突"))
 }
 
+// lockedForControl is the error for an agent that wants to change what the
+// document at rel says while the user has it locked.
+func (a *App) lockedForControl(sp *space.Space, rel string) error {
+	full, err := resolveFile(sp, rel)
+	if err != nil {
+		return err
+	}
+	return a.lockedFileForControl(full)
+}
+
+// lockedFileForControl does so for the file at full. It compares files, not
+// names: an agent can write the path of a document in other letters, or reach
+// it through a link or another space.
+func (a *App) lockedFileForControl(full string) error {
+	info, _ := os.Stat(full)
+	for _, sp := range a.state.Spaces {
+		for rel := range sp.ReadOnlyDocs {
+			locked, err := resolveFile(sp, rel)
+			if err != nil {
+				continue
+			}
+			if at, err := os.Stat(locked); err == nil && (locked == full || os.SameFile(at, info)) {
+				return fmt.Errorf(i18n.T("「%s」已锁定，解锁后才能修改。"), vault.Title(rel))
+			}
+		}
+	}
+	return nil
+}
+
 // saveForControl saves what an agent changed in d, unless the file changed
 // at that very moment.
 func (d *document) saveForControl() error {
@@ -1184,7 +1212,7 @@ func (a *App) ctlDocEdit(raw []byte) (any, error) {
 		Space       string         `json:"space"`
 		Path        string         `json:"path"`
 		Mode        string         `json:"mode"`
-		Content     string         `json:"content"`
+		Content     *string        `json:"content"`
 		OldText     string         `json:"oldText"`
 		NewText     string         `json:"newText"`
 		ReplaceAll  bool           `json:"replaceAll"`
@@ -1223,13 +1251,35 @@ func (a *App) ctlDocEdit(raw []byte) (any, error) {
 	}
 
 	mode := strings.ToLower(strings.TrimSpace(p.Mode))
+	content := ""
+	if p.Content != nil {
+		content = *p.Content
+	}
+	patches := p.OldText != "" || p.NewText != ""
 	if mode == "" {
-		mode = "replace"
+		// Some clients send the arguments they do not use as empty strings, so
+		// an empty content counts only when nothing else is given.
+		switch {
+		case content != "":
+			mode = "replace"
+		case patches:
+			mode = "patch"
+		case p.Icon != nil || p.Cover != nil || p.CoverY != nil || p.Goal != nil || len(p.Frontmatter) > 0:
+			mode = "frontmatter"
+		case p.Content != nil:
+			mode = "replace"
+		default:
+			return nil, errors.New("nothing to change: give content, oldText and newText, or metadata")
+		}
 	}
 	var next string
 	switch mode {
 	case "replace":
-		next = ensureTrailingNewlineStr(p.Content)
+		if p.Content == nil || content == "" && patches {
+			// Taking it for an empty text would delete the whole document.
+			return nil, errors.New("content is required when mode='replace' (use patch for oldText and newText, or frontmatter for metadata only)")
+		}
+		next = ensureTrailingNewlineStr(content)
 	case "patch":
 		if p.OldText == "" {
 			return nil, errors.New("oldText is required when mode='patch'")
@@ -1248,12 +1298,12 @@ func (a *App) ctlDocEdit(raw []byte) (any, error) {
 		}
 		next = ensureTrailingNewlineStr(next)
 	case "append":
-		next, err = insertMarkdownChunk(cur, p.Content, p.Heading, false)
+		next, err = insertMarkdownChunk(cur, content, p.Heading, false)
 		if err != nil {
 			return nil, err
 		}
 	case "prepend":
-		next, err = insertMarkdownChunk(cur, p.Content, p.Heading, true)
+		next, err = insertMarkdownChunk(cur, content, p.Heading, true)
 		if err != nil {
 			return nil, err
 		}
@@ -1436,21 +1486,21 @@ func parseATXHeading(trimmed string) (level int, title string, ok bool) {
 // commitMarkdownForControl saves nextText for (sp, rel). When the document is
 // open in the GUI editor, it applies the edit as one undoable Engine step and
 // flushes cleanly without triggering external-change conflict banners. What
-// another program wrote is not overwritten (documentForControl).
+// another program wrote is not overwritten (documentForControl), and neither is
+// a document that the user locked.
 func (a *App) commitMarkdownForControl(sp *space.Space, rel, nextText string) error {
+	if err := a.lockedForControl(sp, rel); err != nil {
+		return err
+	}
 	if res := a.documentForControl(sp, rel); res != nil && res.loadErr == nil && !res.isWhiteboard() && !res.isDatabase() && !res.isPDF() && !res.isBook() && !res.isMDZ() {
 		if err := res.refusesControl(); err != nil {
 			return err
 		}
-		res.ed.LeavePreedit()
 		_ = res.retain()
 		res.syncSourceToModel()
-		wasRO := res.ed.ReadOnly
-		res.ed.ReadOnly = false
 		next := editor.ImportMarkdown(nextText)
-		keepIDs(next.Blocks, res.ed.Engine.Doc.Blocks)
-		res.ed.Engine.ReplaceDocument(next)
-		res.ed.ReadOnly = wasRO
+		keepIDs(next.Blocks, res.ed.Committed().Blocks)
+		replaceDocument(res.ed, next)
 		if res.source {
 			res.refreshSourceFromModel()
 		}
@@ -1890,15 +1940,9 @@ func (a *App) safeTrashInSpace(sp *space.Space, rel string) (map[string]any, err
 		return nil, kErr
 	}
 	a.releasePDFHandles(sp, rel)
-	itemTrashPath, assetsTrashPath, err := a.trashDocOrItemResult(sp, rel, full)
+	itemTrashPath, assetsTrashPath, err := a.trashDocOrItemResult(sp, rel, full, kept, commentArchID)
 	if err != nil {
 		a.reopenResidentPDFs(sp, rel)
-		if backedUp {
-			_ = a.bin.Forget(kept)
-		}
-		if !sp.IsExternal() && commentArchID != "" {
-			comments.DiscardTrashBackup(sp.Root, commentArchID)
-		}
 		return nil, err
 	}
 	a.recordOSTrashPaths(&kept, backedUp, itemTrashPath, assetsTrashPath)

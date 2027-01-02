@@ -15,10 +15,21 @@ import (
 // Ordinary Markdown links, [Plan](plan.md), name a file by its path from the
 // folder of their document. They follow that file as [[links]] do.
 
+// splitAddress splits the address raw after the path of its file, at the query
+// or the fragment. Only links to PDFs, web pages and e-books have a query:
+// elsewhere a "?" is a part of the file's name.
+func splitAddress(raw string) (file, rest string) {
+	file, _, _ = strings.Cut(raw, "#")
+	if editor.IsPDFURL(raw) || editor.IsBookURL(raw) {
+		file, _, _ = strings.Cut(file, "?")
+	}
+	return file, raw[len(file):]
+}
+
 // localLink returns the path in its space that the address raw of a link in
 // the document at rel names, whether or not a file is there.
 func localLink(rel, raw string) (string, bool) {
-	file, _, _ := strings.Cut(raw, "#")
+	file, _ := splitAddress(raw)
 	if file == "" || strings.Contains(raw, "://") {
 		return "", false
 	}
@@ -42,15 +53,12 @@ func linkTo(rel, raw, target string) string {
 	if now, ok := localLink(rel, raw); ok && now == target {
 		return raw
 	}
-	file, fragment, hasFragment := strings.Cut(raw, "#")
+	file, rest := splitAddress(raw)
 	next := docRelativeURL(parentDir(rel), target)
 	if strings.HasPrefix(unescapeImagePath(file), "/") {
 		next = "/" + escapeImagePath(target)
 	}
-	if hasFragment {
-		next += "#" + fragment
-	}
-	return next
+	return next + rest
 }
 
 // linkedDocument returns the document of sp that a link in the one at rel
@@ -71,7 +79,7 @@ func linkedDocument(sp *space.Space, rel, raw string) (string, bool) {
 // attachedDocument reports whether the address raw is of a document that lies
 // among attachments, as relocate copies them.
 func attachedDocument(sp *space.Space, raw string) bool {
-	file, _, _ := strings.Cut(raw, "#")
+	file, _ := splitAddress(raw)
 	if !vault.IsWhiteboard(file) && !vault.IsPDF(file) && !vault.IsBook(file) || strings.Contains(raw, "://") {
 		return false
 	}

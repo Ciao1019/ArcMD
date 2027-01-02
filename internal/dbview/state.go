@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/Ciao1019/ArcMD/internal/database"
+	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/uimenu"
 	"github.com/egoist/mygo/ui"
 )
@@ -464,6 +465,9 @@ func (s *State) commitTableIMEOnBlur(opts Options) {
 	if prop.Type == database.PropTitle {
 		val = database.TextValue(strings.TrimSpace(raw))
 	}
+	if refuseUnreadableNumber(*prop, raw, val, opts) {
+		return
+	}
 	affected, err := s.Store.SetCell(recID, propID, val)
 	if err != nil {
 		if opts.OnNotify != nil {
@@ -775,6 +779,18 @@ func (s *State) CancelEdit() {
 	s.EditListItemDraft = ""
 }
 
+// refuseUnreadableNumber says so when raw was typed for a number but is none, such
+// as "1,5 €". The cell then keeps its value, which an empty one would replace.
+func refuseUnreadableNumber(prop database.Property, raw string, val database.Value, opts Options) bool {
+	if prop.Type != database.PropNumber || strings.TrimSpace(raw) == "" || !val.IsEmpty() {
+		return false
+	}
+	if opts.OnNotify != nil {
+		opts.OnNotify(i18n.T("请输入有效数字"))
+	}
+	return true
+}
+
 // CommitTextEdit saves the active inline text edit into Store and notifies Options.
 func (s *State) CommitTextEdit(opts Options) {
 	s.clearTableIME()
@@ -804,6 +820,9 @@ func (s *State) CommitTextEdit(opts Options) {
 	val := database.CoerceValue(*prop, database.TextValue(raw))
 	if prop.Type == database.PropTitle {
 		val = database.TextValue(strings.TrimSpace(raw))
+	}
+	if refuseUnreadableNumber(*prop, raw, val, opts) {
+		return
 	}
 	affected, err := s.Store.SetCell(recID, propID, val)
 	if err != nil {

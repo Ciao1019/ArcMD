@@ -1,6 +1,9 @@
 package document
 
-import "strings"
+import (
+	"slices"
+	"strings"
+)
 
 type blockBand struct {
 	start, end int // inclusive indexes within a sibling or table-row slice
@@ -324,34 +327,84 @@ func siblingBands(list []*Block, isFolded func(*Block) bool) []blockBand {
 // tableBodyBands groups vertically merged rows and excludes the header
 // and any rows merged into it.
 func tableBodyBands(table *Block) []blockBand {
-	n := len(table.Children)
-	if n == 0 {
-		return nil
+	bands := tableBands(table, false)
+	if len(bands) > 0 && !table.NoHeader {
+		bands = bands[1:]
 	}
-	maxEnd := make([]int, n)
+	return bands
+}
+
+// tableBands groups the rows, or the columns, that merged cells tie together.
+func tableBands(table *Block, cols bool) []blockBand {
+	n := len(table.Children)
+	if n > 0 && cols {
+		n = len(table.Children[0].Children)
+	}
+	reach := make([]int, n) // the last line that a merge from each line gets to
 	for r, row := range table.Children {
-		maxEnd[r] = r
-		for _, cell := range row.Children {
-			_, span := Span(cell)
-			if end := min(n-1, r+span-1); end > maxEnd[r] {
-				maxEnd[r] = end
+		for c, cell := range row.Children {
+			line := r
+			w, span := Span(cell)
+			if cols {
+				line, span = c, w
+			}
+			if line < n {
+				reach[line] = max(reach[line], min(n-1, line+span-1))
 			}
 		}
 	}
 	bands := make([]blockBand, 0, n)
 	for i := 0; i < n; {
-		end := maxEnd[i]
+		end := max(i, reach[i])
 		for j := i; j <= end; j++ {
-			if maxEnd[j] > end {
-				end = maxEnd[j]
-			}
+			end = max(end, reach[j])
 		}
-		if i > 0 || table.NoHeader {
-			bands = append(bands, blockBand{start: i, end: end})
-		}
+		bands = append(bands, blockBand{start: i, end: end})
 		i = end + 1
 	}
 	return bands
+}
+
+// TableGroups returns the first and the last line of each group of rows, or
+// columns, of table id that move together because merged cells tie them together.
+func (e *Engine) TableGroups(id string, cols bool) [][2]int {
+	table := e.table(id)
+	if table == nil {
+		return nil
+	}
+	bands := tableBands(table, cols)
+	groups := make([][2]int, len(bands))
+	for i, b := range bands {
+		groups[i] = [2]int{b.start, b.end}
+	}
+	return groups
+}
+
+// moveBand lists the lines in the order they have after the group with line from
+// took the place of the one with line to. It is nil when nothing moves.
+func moveBand(bands []blockBand, from, to int) []int {
+	f, t := bandIndexOf(bands, from), bandIndexOf(bands, to)
+	if f < 0 || t < 0 || f == t {
+		return nil
+	}
+	moved := bands[f]
+	bands = slices.Insert(slices.Delete(slices.Clone(bands), f, f+1), t, moved)
+	var order []int
+	for _, b := range bands {
+		for i := b.start; i <= b.end; i++ {
+			order = append(order, i)
+		}
+	}
+	return order
+}
+
+// reordered returns the items in the given order of their indexes.
+func reordered[T any](items []T, order []int) []T {
+	out := make([]T, len(order))
+	for i, old := range order {
+		out[i] = items[old]
+	}
+	return out
 }
 
 func bandIndexOf(bands []blockBand, idx int) int {

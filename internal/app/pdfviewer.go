@@ -223,11 +223,12 @@ func (a *App) pdfOptionsFor(d *document) editor.PDFOptions {
 		revealFn = func() { a.revealIn(sp, rel) }
 	}
 	return editor.PDFOptions{
-		Theme:      c.Theme(),
-		Page:       a.withMenuAccent(pageStyle(a.paperDarkForDoc(d))),
-		Title:      d.title(),
-		Async:      a.win != nil,
-		RevealFile: revealFn,
+		Theme:            c.Theme(),
+		Page:             a.withMenuAccent(pageStyle(a.paperDarkForDoc(d))),
+		Title:            d.title(),
+		Async:            a.win != nil,
+		DisableWheelZoom: func() bool { return a.prefs != nil && a.prefs.DisableWheelZoom },
+		RevealFile:       revealFn,
 		CreateCardFromCrop: func(pngBytes []byte, extractedText string, pageIndex int) {
 			a.openCreateCardFromPDFCrop(d, pngBytes, extractedText, pageIndex)
 		},
@@ -284,7 +285,7 @@ func (a *App) resolvePDFRef(d *document, rawURL string) (*space.Space, string, s
 	if d == nil || d.space == nil || cleanURL == "" {
 		return nil, "", "", page1Based, false
 	}
-	full, err := resolveSpaceImage(d.space, d.rel, cleanURL)
+	full, err := d.linkedFile(cleanURL)
 	if err == nil {
 		if info, stErr := os.Stat(full); stErr == nil && !info.IsDir() {
 			if !d.space.IsExternal() {
@@ -295,8 +296,7 @@ func (a *App) resolvePDFRef(d *document, rawURL string) (*space.Space, string, s
 			return nil, "", full, page1Based, true
 		}
 	}
-	if !d.space.IsExternal() {
-		clean := unescapeImagePath(cleanURL)
+	if clean, ok := bareFileName(cleanURL); ok && !d.space.IsExternal() {
 		var foundRel string
 		a.eachDoc(func(s *space.Space, n *vault.Node) bool {
 			if s == d.space && vault.IsPDF(n.Path) && (strings.EqualFold(path.Base(n.Path), path.Base(clean)) || wiki.Same(n.Title(), vault.Title(clean))) {

@@ -1239,9 +1239,6 @@ func (b *Board) newElementFromDefaults(kind whiteboard.ElementKind, x, y float32
 		if kind == whiteboard.KindArrow {
 			el.StartArrowhead = b.StartArrowhead
 			el.EndArrowhead = b.EndArrowhead
-			if el.EndArrowhead == whiteboard.ArrowNone && el.StartArrowhead == whiteboard.ArrowNone {
-				el.EndArrowhead = whiteboard.ArrowOpen
-			}
 		} else {
 			el.StartArrowhead = whiteboard.ArrowNone
 			el.EndArrowhead = whiteboard.ArrowNone

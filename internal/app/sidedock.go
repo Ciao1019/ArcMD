@@ -440,15 +440,25 @@ func (a *App) newSideFrame(base, left, area func() float32) *sideFrame {
 		a.leaveSide()
 		a.side.resizing = false
 	})
-	// Toasts show above the panel below the document, not over it. Their place
-	// stays in the focus mode, which has no panel.
+	// Toasts show near the end of the document, and not over the panel. Their
+	// place stays in the focus mode, which has no panel.
 	ui.ToastViewport(func(v ui.Element) {
-		v.Style(s.AlignSelf(s.Center), s.MarginTop(s.AutoMargin), s.MarginBottom(func() float32 {
-			_, bottom := f.margins()
-			if a.focus {
-				bottom = sideMargin
+		room := func() (right, bottom float32) {
+			if right, bottom = f.margins(); a.focus {
+				return sideMargin, sideMargin
 			}
+			return right, bottom
+		}
+		v.Style(s.AlignSelf(s.Center), s.MarginTop(s.AutoMargin), s.MarginBottom(func() float32 {
+			_, bottom := room()
 			return 16 + bottom - sideMargin
+		}), s.MarginRight(func() float32 {
+			right, _ := room()
+			return 16 + right - sideMargin
+		}), s.MarginLeft(func() float32 {
+			right, _ := room() // it glides with the panel
+			beside := (right - f.base()) / max(1, f.size(c.Size().Get()).Width)
+			return 16 + a.sidebarRoom()*min(1, max(0, beside))
 		}))
 	})
 	return f

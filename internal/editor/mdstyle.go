@@ -804,7 +804,9 @@ func trimInlineHTMLRuns(runs []document.Run, comments []document.InlineComment, 
 func applyElementTagStyle(n *xhtml.Node, style document.Style) document.Style {
 	switch n.DataAtom {
 	case atom.B, atom.Strong:
-		style.Bold = true
+		if bold, ok := fontWeight(n); !ok || bold {
+			style.Bold = true
+		}
 	case atom.I, atom.Em, atom.Cite, atom.Var, atom.Dfn:
 		style.Italic = true
 	case atom.U, atom.Ins:

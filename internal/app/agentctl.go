@@ -13,6 +13,7 @@ import (
 	"github.com/Ciao1019/ArcMD/internal/i18n"
 	"github.com/Ciao1019/ArcMD/internal/prefs"
 	"github.com/Ciao1019/ArcMD/internal/space"
+	"github.com/Ciao1019/ArcMD/internal/telemetry"
 	"github.com/Ciao1019/ArcMD/internal/trashbin"
 )
 
@@ -33,7 +34,7 @@ func newHeadlessApp(cfg Config) (*App, error) {
 	if p, err := a.prefStore.Load(); err == nil {
 		a.prefs = p
 	} else {
-		a.prefs, a.prefsBroken = &prefs.Prefs{Version: prefs.CurrentVersion}, true
+		a.prefs, a.prefsBroken = prefs.Unreadable(), true
 	}
 	a.systemLanguage = "zh-Hans"
 	a.applyLanguage()
@@ -141,7 +142,11 @@ func (a *App) handleControl(req ControlRequest) (any, error) {
 	case "clip.upload_asset":
 		return a.ctlClipUploadAsset(req.Params)
 	case "clip.save":
-		return a.ctlClipSave(req.Params)
+		res, err := a.ctlClipSave(req.Params)
+		if err == nil {
+			a.telemetryInc(telemetry.FeatClipperSave)
+		}
+		return res, err
 	case "daily.info":
 		return a.ctlDailyInfo(req.Params)
 	case "daily.read":
@@ -218,6 +223,10 @@ func (a *App) handleControl(req ControlRequest) (any, error) {
 		return a.ctlAppVersion()
 	case "app.reload":
 		return a.ctlAppReload()
+	case "telemetry.status":
+		return a.ctlTelemetryStatus()
+	case "telemetry.off":
+		return a.ctlTelemetryOff(req.Params)
 	default:
 		return nil, fmt.Errorf("unknown action %q", req.Action)
 	}

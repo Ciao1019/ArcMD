@@ -230,8 +230,8 @@ func Tools() []Tool {
 			InputSchema: objSchema(map[string]any{
 				"space":       strProp("Space name or ID (defaults to the active Space)."),
 				"path":        strProp("Document path relative to the Space root."),
-				"mode":        enumProp("Edit mode: 'replace' (full content), 'patch' (oldText -> newText), 'append' (add at end or end of heading section), 'prepend' (add at start or top of heading section), or 'frontmatter' (update metadata only).", "replace", "patch", "append", "prepend", "frontmatter"),
-				"content":     strProp("New Markdown content for replace, append, or prepend modes."),
+				"mode":        enumProp("Edit mode: 'replace' (full content), 'patch' (oldText -> newText), 'append' (add at end or end of heading section), 'prepend' (add at start or top of heading section), or 'frontmatter' (update metadata only). Without it, content replaces the text, oldText patches it, and metadata alone changes only the metadata; an empty content counts only when nothing else is given.", "replace", "patch", "append", "prepend", "frontmatter"),
+				"content":     strProp("New Markdown content for replace, append, or prepend modes. replace requires it."),
 				"oldText":     strProp("Exact existing substring to replace when mode='patch'."),
 				"newText":     strProp("Replacement substring when mode='patch'."),
 				"replaceAll":  boolProp("Replace every occurrence of oldText when mode='patch'."),
@@ -242,7 +242,7 @@ func Tools() []Tool {
 				"goal":        intProp("Optional word goal update (-1 clears it)."),
 				"frontmatter": map[string]any{"type": "object", "description": "Optional YAML frontmatter keys to set/merge (null value deletes a key)."},
 				"open":        boolProp("Open and focus the edited document in ArcMD."),
-			}, "path", "mode"),
+			}, "path"),
 		},
 		{
 			Name:        "doc_organize",
@@ -473,7 +473,7 @@ type rpcError struct {
 // and Content-Length header framing.
 func Serve(ctx context.Context, in io.Reader, out io.Writer, version string, caller ToolCaller) error {
 	if version == "" {
-		version = "1.0.2"
+		version = "1.0.3"
 	}
 	br := bufio.NewReaderSize(in, 64*1024)
 	var writeMu sync.Mutex

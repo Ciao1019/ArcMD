@@ -490,7 +490,7 @@ func (a *App) assetsDirNameView() {
 			ui.Textf(i18n.T("修改「%s」在文档旁使用的默认附件目录名称（留空为 assets）。现有目录中的附件不会自动迁移。"), sp.Name).
 				Style(s.FontSize(12), s.TextColor(t.TextMuted))
 			in := a.textInput(&m.name).Placeholder(assetsDir)
-			in.AutoFocus().Label(i18n.T("默认目录名"))
+			a.opensOn(in.Label(i18n.T("默认目录名")))
 			valid := func() bool { a.watchModel(); _, ok := space.CleanAssetsDirName(m.name); return ok }
 			ui.Show(func() bool { return !valid() }, func() {
 				ui.Text(i18n.T("目录名不能为空白符号或包含路径分隔符、特殊字符，也不能使用隐藏名、node_modules 或以 .assets 结尾。")).Style(s.FontSize(12), s.TextColor(t.Warning))
